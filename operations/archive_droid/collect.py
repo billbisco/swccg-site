@@ -286,6 +286,10 @@ def done_index(done: dict) -> dict[str, dict]:
 
 
 PROBLEM_STATUSES = frozenset({"failed", "retry"})
+# Worker-settled rows (#1515): covered elsewhere (verified alias target or twin,
+# verified archive.org item copy, already a Wayback capture, private repo). Not
+# waiting and not a problem.
+SETTLED_STATUSES = frozenset({"settled"})
 # Still waiting (not yet verified). pending is shown as "submitted".
 WAITING_STATUSES = frozenset({"new", "queued", "pending", "submitted", "ok", "unverified"})
 
@@ -593,7 +597,7 @@ def build_now(p: Paths) -> dict:
         if st in PROBLEM_STATUSES:
             problems.append({**row, "stage": display_stage(st)})
             seen_problems.add(k)
-        elif st != "verified":
+        elif st != "verified" and st not in SETTLED_STATUSES:
             waiting.append({**row, "stage": display_stage(st)})
     # Failed/retry items no longer in queue.txt still belong in Problems (work-order first, then the rest).
     for k, d in dix.items():
