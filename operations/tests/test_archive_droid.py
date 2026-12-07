@@ -146,6 +146,7 @@ class RenderTests(unittest.TestCase):
             "https://swccg.com/wiki/images/b/bb/Verified.png\n"
             "https://swccg.com/wiki/images/c/cc/Failed.png\n"
             "https://swccg.com/wiki/images/d/dd/Pending.png\n"
+            "https://www.starwarsccg.org/settled-live/\n"
         )
         (repo / "ops/wayback/done.json").write_text(json.dumps({
             "https://swccg.com/wiki/images/a/aa/Waiting.png": {"status": "ok", "last": "2026-11-20T12:00:00Z", "capture": ""},
@@ -155,6 +156,9 @@ class RenderTests(unittest.TestCase):
                 "verify": {"at": "2026-11-25T18:00:00Z"}},
             "https://swccg.com/wiki/images/c/cc/Failed.png": {"status": "failed", "last": "2026-11-21T08:00:00Z", "capture": "", "error": "x"},
             "https://swccg.com/wiki/images/d/dd/Pending.png": {"status": "pending", "last": "2026-11-22T09:00:00Z", "job_id": "spn2-x"},
+            # #1515: settled rows are neither waiting nor problems.
+            "https://www.starwarsccg.org/settled-live/": {"status": "settled", "last": "2026-12-07T00:00:00Z"},
+            "https://swccg.com/wiki/images/f/ff/SettledOld.png": {"status": "settled", "last": "2026-12-07T00:00:00Z"},
             "https://swccg.com/wiki/images/e/ee/OldVerified.png": {
                 "status": "verified", "last": "2026-11-01T00:00:00Z",
                 "capture": "https://web.archive.org/web/20261101000000/https://swccg.com/wiki/images/e/ee/OldVerified.png"},
