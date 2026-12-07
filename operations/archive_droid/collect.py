@@ -860,7 +860,10 @@ def main(argv=None) -> int:
     p = Paths(a)
     p.work.mkdir(parents=True, exist_ok=True)
     p.view.mkdir(parents=True, exist_ok=True)
-    with open(p.work / f"{a.mode}.lock", "w") as lk:
+    # One run per mode. Not "<mode>.lock": approvals_hook() takes approvals.lock
+    # itself, and flock on a second open file deadlocks the approvals mode
+    # against its own guard (hung from 5 Dec 2026, swccg-guild/work#1359).
+    with open(p.work / f"{a.mode}-run.lock", "w") as lk:
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

@@ -78,6 +78,25 @@ class HookTests(unittest.TestCase):
         self.assertNotEqual(before, after)
 
 
+    def test_approvals_mode_guard_does_not_block_its_own_hook(self):
+        # swccg-guild/work#1359: main() locked approvals.lock as its run guard and
+        # approvals_hook() then waited for the same lock for ever.
+        import fcntl
+        seen = []
+        def hook(p, **kw):
+            with open(p.work / "approvals.lock", "w") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the guard holds it
+            seen.append(True)
+            return 0
+        with mock.patch.object(collect, "approvals_hook", hook), \
+             mock.patch.object(collect, "build_now", return_value={}), \
+             mock.patch.object(collect, "atomic_write"), \
+             mock.patch.object(collect.render, "write_now"):
+            collect.main(["approvals", "--state", str(self.p.state), "--repo", str(self.p.repo),
+                          "--work", str(self.p.work), "--view", str(self.p.view)])
+        self.assertEqual([True], seen)
+
+
 class RenderTests(unittest.TestCase):
     def test_pages_are_noindex(self):
         from operations.archive_droid import render
