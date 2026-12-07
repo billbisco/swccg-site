@@ -402,7 +402,7 @@ Nightly sweep: {when(d.get("sweep_generated_at"))}. Standing ticket {tlink(1359)
 <div class="scroll"><table><tr><th>Verified date (UTC-4)</th><th>File or URL</th><th>Ticket</th><th>archive.org</th><th>Preservation link</th></tr>{crows}</table></div>{cmore}</section>
 <section class="panel" id="approved"><h2>Recently approved</h2><p class="muted">Append-only log. Operator approvals come from approved-objects.json (past entries rebuilt from its scopes, dated backups and file times; new changes recorded by a hook). Since 25 Nov 2026 the worker also auto-approves ready registrations that carry a work ticket number; those rows show Source "worker policy". This page never edits what is approved.</p>
 <div class="scroll"><table><tr><th>When</th><th>Ticket</th><th>Change</th><th>Total after</th><th>Source</th><th>Reason</th></tr>{arows}</table></div></section>
-<section class="panel" id="missing"><h2>Missing a Wayback link</h2><p class="muted">Every wiki file without a verified copy and Preservation link, plus registered snapshots not yet verified, grouped by originating ticket. Rebuilt nightly; generated {when(groups.get("generated_at"))}.</p>
+<section class="panel" id="missing"><h2>Missing a Wayback link</h2><p class="muted">Every wiki file with neither a verified archive.org item copy nor a verified Wayback copy and Preservation link, plus registered snapshots not yet verified, grouped by originating ticket. Rebuilt nightly; generated {when(groups.get("generated_at"))}.</p>
 <table><tr><th>Ticket</th><th>Items</th></tr>{mrows}</table></section>
 """
     atomic(view / "index.html", page("Archive Droid", body, refresh=300))

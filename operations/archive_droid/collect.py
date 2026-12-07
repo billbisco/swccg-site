@@ -812,7 +812,8 @@ def run_sweep(p: Paths, api: str) -> dict:
         keys = [core.norm_url(f["url"] or ""), "file:" + t]
         statuses = [(dix.get(k) or {}).get("status") for k in keys]
         stage = core.file_stage([o["stage"] for o in f["objs"]], linked=t in linked_titles,
-                                done_statuses=[s for s in statuses if s])
+                                done_statuses=[s for s in statuses if s],
+                                item_copy=core.norm_url(f["url"] or "") in ia_keys)
         cur = [o for o in f["objs"] if o["current"]] or f["objs"]
         ticket = next((o["ticket"] for o in cur if o["ticket"]), None)
         f["stage"], f["ticket"] = stage, ticket
@@ -821,7 +822,7 @@ def run_sweep(p: Paths, api: str) -> dict:
             ia_by_stage[stage] += 1
         if f["ts"] and (stage not in oldest or f["ts"] < oldest[stage]):
             oldest[stage] = f["ts"]
-        if stage != "linked":
+        if stage not in ("linked", "item-copy"):
             groups.setdefault(str(ticket) if ticket else "untraced", []).append(
                 {"title": t, "url": f["url"], "desc": f["desc"], "mime": f["mime"],
                  "stage": stage, "ts": f["ts"]})
