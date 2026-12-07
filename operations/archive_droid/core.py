@@ -13,6 +13,7 @@ HOLD_MARK = "Bill all-agent Archive.org hold 2026-11-14"
 STAGES = (
     ("linked", "Verified copy and Preservation link on the File page"),
     ("verified-no-link", "Verified Wayback copy, File page not linked yet"),
+    ("item-copy", "Verified archive.org item copy (SHA-1 checked): the file's archive.org backup, no Wayback copy needed (#1375 D2, #1515)"),
     ("problem", "Failed, retry or unverified capture"),
     ("queued", "In queue.txt or submitted, not verified yet"),
     ("approved-not-queued", "Approved, waiting to be promoted into the queue"),
@@ -125,8 +126,12 @@ def best(stages) -> str:
     return min(stages, key=STAGE_RANK.__getitem__) if stages else "unregistered"
 
 
-def file_stage(object_stages, *, linked: bool, done_statuses=()) -> str:
-    """One stage for a wiki file from all its objects and URL forms."""
+def file_stage(object_stages, *, linked: bool, done_statuses=(), item_copy: bool = False) -> str:
+    """One stage for a wiki file from all its objects and URL forms.
+
+    item_copy: the current file has a SHA-1-verified archive.org item copy.
+    That copy is its archive.org backup (#1375 D2), so a file without a Wayback
+    copy is "item-copy", not waiting, unregistered or a problem (#1515)."""
     cands = list(object_stages) + [DONE_STAGE[s] for s in done_statuses if s in DONE_STAGE]
     stage = best(cands)
     if linked and stage in ("verified-no-link",):
@@ -134,6 +139,8 @@ def file_stage(object_stages, *, linked: bool, done_statuses=()) -> str:
     if linked and stage == "unregistered":
         # Linked by hand or by an older pass; still counts as preserved.
         return "linked"
+    if item_copy and stage not in ("linked", "verified-no-link"):
+        return "item-copy"
     return stage
 
 

@@ -37,6 +37,13 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(core.file_stage(["not-ready"], linked=False, done_statuses=["verified"]), "verified-no-link")
         self.assertEqual(core.file_stage(["verified-no-link"], linked=True), "linked")
         self.assertEqual(core.file_stage(["queued"], linked=True), "queued")
+        # #1515: a verified archive.org item copy is the backup; Wayback stages stay first.
+        for objs, done in ((["approved-not-queued"], []), ([], []), (["ready-unapproved"], []),
+                           (["queued"], ["failed"]), (["held"], [])):
+            self.assertEqual(core.file_stage(objs, linked=False, done_statuses=done, item_copy=True), "item-copy")
+        self.assertEqual(core.file_stage(["verified-no-link"], linked=True, item_copy=True), "linked")
+        self.assertEqual(core.file_stage([], linked=False, done_statuses=["verified"], item_copy=True), "verified-no-link")
+        self.assertIn("item-copy", core.STAGE_ORDER)
 
     def test_approval_diff_groups_by_ticket(self):
         before = {"object_ids": ["a"], "additional_approval_scopes": []}
