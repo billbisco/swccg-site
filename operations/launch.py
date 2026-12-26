@@ -4,6 +4,8 @@ Whole-day counts only, read from the aggregate store. Nothing here knows a playe
 """
 from __future__ import annotations
 
+from .compare import comparison
+
 DAY = 86_400
 DAYS = 14
 # key, heading, source, metric without its period, dimension, whether days may be added up
@@ -40,5 +42,5 @@ def launch_days(store, now, days=DAYS):
 
 
 def snapshot(store, now):
-    """The dashboard's snapshot with the table of days."""
-    return dict(store.snapshot(now), launch=launch_days(store, now))
+    """The dashboard's snapshot with the table of days and the comparison over time."""
+    return dict(store.snapshot(now), launch=launch_days(store, now), comparison=comparison(store, now))
