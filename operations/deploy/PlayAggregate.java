@@ -20,9 +20,22 @@ class PlayAggregate {
                     long accounts=count(c,"SELECT COUNT(*) FROM player WHERE account_creation_date>=FROM_UNIXTIME(?/1000) AND account_creation_date<FROM_UNIXTIME(?/1000)",start,now);
                     if(days!=1)out.append(','); out.append('"').append(days).append("\":{\"games\":").append(games).append(",\"partial_ids\":").append(incomplete).append(",\"participants\":").append(players).append(",\"local_accounts\":").append(accounts).append('}');
                 }
+                // The two last UTC days. Games are Play's own counters (metrics_event): only games with a person in them.
+                long day=now/86400000L*86400000L;
+                out.append("},\"daily\":{\"day\":").append(day/1000);
+                for(int back=0;back<2;back++) {
+                    long from=day-back*86400000L, to=from+86400000L;
+                    out.append(back==0?",\"today\":":",\"yesterday\":").append("{\"accounts\":").append(count(c,"SELECT COUNT(*) FROM player WHERE account_creation_date>=FROM_UNIXTIME(?/1000) AND account_creation_date<FROM_UNIXTIME(?/1000)",from,to));
+                    out.append(",\"games_started\":").append(counted(c,"SELECT COUNT(*) FROM metrics_event WHERE event='game_start' AND event_time>=? AND event_time<?",from,to));
+                    out.append(",\"games_finished\":").append(counted(c,"SELECT COUNT(*) FROM metrics_event WHERE event='game_end' AND details NOT LIKE '%cancelled%' AND event_time>=? AND event_time<?",from,to)).append('}');
+                }
                 out.append("}}");System.out.println(out);
             }
         } catch(Exception e) { System.err.println("Play aggregate unavailable");System.exit(1); }
+    }
+    /** "null" when Play has no counters: not counted is not zero. */
+    static String counted(Connection c,String sql,long... values) {
+        try {return Long.toString(count(c,sql,values));} catch(SQLException e) {return "null";}
     }
     static long scalar(Connection c,String sql)throws SQLException {return count(c,sql);}
     static long count(Connection c,String sql,long... values)throws SQLException {

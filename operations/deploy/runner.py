@@ -29,6 +29,7 @@ from operations.health import (ARCHIVE_SPECS, BACKUP_SPECS, ArchiveHealthAdapter
                                BackupHealthAdapter, HostHealthAdapter,
                                SystemdHealthAdapter, UnitSpec, read_receipt)
 from operations.store import Store
+from operations.launch import snapshot as launch_snapshot
 from operations.live_metrics import SECURITY_SPECS,PLAYER_SPECS,AUDIENCE_SPECS,project_network,forum_projection,site_projection,security_projection
 
 EXPORT_SCHEMA = 1
@@ -188,7 +189,7 @@ def run_collection(args, now: int, clock=None):
         if units:
             adapters.append(("service", SystemdHealthAdapter(units)))
         collect_adapters(store, adapters, now)
-        snapshot = store.snapshot(now)
+        snapshot = launch_snapshot(store, now)
         private_write(args.snapshot, json.dumps(snapshot, allow_nan=False, separators=(",", ":")) + "\n")
         private_write(args.output, render_dashboard(snapshot))
         # Collector-level completion heartbeat is deliberately separate from

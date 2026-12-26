@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from .launch import COLUMNS as LAUNCH_COLUMNS
+
 
 CARACAS = timezone(timedelta(hours=-4))
 SOURCES = {
@@ -104,6 +106,14 @@ METRIC_LABELS = {
     "player.participants":"Distinct recorded participant IDs",
     "player.local_accounts":"Local Play account rows created",
     "player.source_checked_at":"Play aggregate checked at",
+    "player.today_accounts":"New accounts today (UTC)",
+    "player.today_wiki_accounts":"Accounts new on the wiki today (UTC)",
+    "player.today_games_started":"Games started today (UTC)",
+    "player.today_games_finished":"Games finished today (UTC)",
+    "player.yesterday_accounts":"New accounts yesterday (UTC)",
+    "player.yesterday_wiki_accounts":"Accounts new on the wiki yesterday (UTC)",
+    "player.yesterday_games_started":"Games started yesterday (UTC)",
+    "player.yesterday_games_finished":"Games finished yesterday (UTC)",
     "player.status_checked_at":"Play live-status receipt checked at",
     "player.reported_active_1d":"Play-reported active players (24h)",
     "player.reported_active_7d":"Play-reported active players (7d)",
@@ -262,6 +272,35 @@ def _card(title: str, value: str, hint: str, style: str = "neutral") -> str:
     return f'<article class="tile {style}"><h2>{_e(title)}</h2><strong>{_e(value)}</strong><p>{_e(hint)}</p></article>'
 
 
+def _launch(rows: Any) -> str:
+    """The table of days (launch.py). Only its fixed columns and plain counts are shown."""
+    lines, week = [], []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping) or not isinstance(row.get("values"), Mapping) or _number(row.get("day")) is None:
+            continue
+        values = [_number(row["values"].get(key)) for key, *_ in LAUNCH_COLUMNS]
+        complete = row.get("complete") is True
+        if complete and len(week) < 7:
+            week.append(values)
+        name = datetime.fromtimestamp(row["day"], timezone.utc).strftime("%a %d %b %Y") + ("" if complete else " (so far)")
+        cells = "".join(f'<td class="metric-value">{_e("—" if value is None else _value(value, "count"))}</td>' for value in values)
+        lines.append(f'<tr><th scope="row">{_e(name)}</th>{cells}</tr>')
+    if not lines:
+        body = '<p class="empty">No days have been counted yet. Missing data is not zero.</p>'
+    else:
+        totals = []
+        for index, column in enumerate(LAUNCH_COLUMNS):
+            known = [values[index] for values in week if values[index] is not None]
+            # Visitors of several days are not added up: the same visitor would count more than once
+            total = "—" if not column[5] or not known else _value(sum(known), "count")
+            totals.append(f'<td class="metric-value">{_e(total if len(known) == 7 or total == "—" else "at least " + total)}</td>')
+        header = "".join(f'<th scope="col">{_e(heading)}</th>' for _, heading, *_ in LAUNCH_COLUMNS)
+        body = ('<div class="table-scroll"><table><thead><tr><th scope="col">Day (UTC)</th>' + header + '</tr></thead><tbody>'
+                '<tr><th scope="row">Last 7 full days</th>' + "".join(totals) + '</tr>' + "".join(lines) + '</tbody></table></div>')
+    return f'''<section id="launch" class="panel"><header><div><h2>Launch: day by day</h2><p>Visitors, sign-ups and games on Play</p></div></header>
+      <p class="service-note">— means not counted, not zero. Visitors are estimated from different addresses with a normal browser; on the wiki, robots that pretend to be browsers are a large part of them. One account serves all of swccg.com; "First time on the wiki" is when an account was first used there. Games are those with at least one person; a game called off does not count as finished.</p>{body}</section>'''
+
+
 def _preservation(sources):
     def value(name):
         row = _find(sources, "archive", "archive." + name)
@@ -376,7 +415,7 @@ def _source_section(source_id: str, source: Mapping[str, Any] | None) -> str:
     data = _service_table(rows) if source_id == "service" else ''
     if not data:
         data = ('<div class="table-scroll"><table><thead><tr><th scope="col">Metric</th><th scope="col">Scope</th><th scope="col">Value</th><th scope="col">Observed at</th></tr></thead><tbody>' + table + '</tbody></table></div>') if table else '<p class="empty">No supported aggregate values in this sample. Coverage is missing.</p>'
-    notes={"audience":"Production HTML navigation stream covers the measured main site, Wiki, Play and Forum routes only. Combined unique address-group estimates deduplicate across those routes for each UTC day, not across days. They are approximate address groups, not unique people, and uptime coverage does not prove complete delivery. Raw addresses enter only a local datagram and are discarded immediately; no new raw log, tracking cookie or fingerprint. Forum's separate log-based 24h figures are not added to the combined estimate.","player":"Play-only live hall/tables and published aggregate player/game counts are the existing game's own definitions. The separate recorded outcome counts and distinct IDs have incomplete participant-ID coverage. Local player rows are not deduplicated sign-in registrations. The full instrumented funnel is not yet measured.","security":"Source-owned latest bouncer interval and non-overlapping reported daily intervals. Packets, bytes and active decisions are distinct units, not unique attackers or HTTP requests. No enforcement settings changed."}
+    notes={"audience":"Production HTML navigation stream covers the measured main site, Wiki, Play and Forum routes only. Combined unique address-group estimates deduplicate across those routes for each UTC day, not across days. They are approximate address groups, not unique people, and uptime coverage does not prove complete delivery. Raw addresses enter only a local datagram and are discarded immediately; no new raw log, tracking cookie or fingerprint. Forum's separate log-based 24h figures are not added to the combined estimate.","player":"Play-only live hall/tables and published aggregate player/game counts are the existing game's own definitions. The separate recorded outcome counts and distinct IDs have incomplete participant-ID coverage. Sign-ups and games by day are in the table at the top.","security":"Source-owned latest bouncer interval and non-overlapping reported daily intervals. Packets, bytes and active decisions are distinct units, not unique attackers or HTTP requests. No enforcement settings changed."}
     if source_id in notes:data=f'<p class="service-note">{_e(notes[source_id])}</p>'+audience_table+data
     return f'''<section id="{source_id}" class="panel"><header><div><h2>{_e(name)}</h2><p>{_e(description)}</p></div><span class="badge {style}">{_e(label)}</span></header>
       <dl class="freshness"><div><dt>Source observed</dt><dd>{_e(_time(source.get('observed_at')))}</dd></div><div><dt>Last successful source read</dt><dd>{_e(_time(source.get('last_success_at')))}</dd></div></dl>
@@ -426,7 +465,7 @@ def render_dashboard(snapshot: Mapping[str, Any], *, preview: bool = False) -> s
             style = "warn" if label.startswith("Stale") else "danger"
         return _card(title, rendered, f"{label} · {hint}", style)
     cards += [tile(archive, "archive", "Verified archive captures", "Ledger status; not a distinct-version count"), tile(run, "archive", "Archive latest run succeeded", "Separate from provider health and capture progress"), tile(provider, "archive", "Archive provider healthy", "Separate from worker exit status"), tile(backup, "backup", "Last verified backup", "Restoration evidence is separate")]
-    nav = ''.join(f'<a href="#{source_id}">{_e(SOURCES[source_id][0])}</a>' for source_id in SOURCES)
+    nav = '<a href="#launch">Launch</a>' + ''.join(f'<a href="#{source_id}">{_e(SOURCES[source_id][0])}</a>' for source_id in SOURCES)
     # Item lists live only on the separate staff page; this overview stays aggregate-only (#1360).
     nav += '<a href="/admin/operations/archive-droid/">Archive Droid items \u2192</a>'
     sections = ''.join(_source_section(source_id, sources.get(source_id)) for source_id in SOURCES)
@@ -436,7 +475,7 @@ def render_dashboard(snapshot: Mapping[str, Any], *, preview: bool = False) -> s
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>SWCCG Operations</title><style>{CSS}</style></head>
 <body><main><div class="masthead"><div><p class="eyebrow">SWCCG.COM &nbsp; / &nbsp; PRIVATE OPERATIONS</p><h1>Operations overview</h1><p class="subtitle">One view of service checks, preservation progress, backups and launch measurement.</p></div><div class="stamp"><span>SNAPSHOT GENERATED</span><strong>{_e(sample)}</strong><small>Historical data shown as collected</small></div></div>{preview_badge}
 <nav aria-label="Dashboard sections">{nav}</nav><div class="tiles">{''.join(cards)}</div>
-{_preservation(sources)}{_reliability_panel(sources)}{_recovery_panel(sources)}{_manpc_panel(sources, snapshot.get("generated_at"))}<section class="history"><h2>Historical comparisons</h2><p>Other 24-hour, 7-day and 30-day trends require comparable historical buckets and source coverage. Missing samples are never zero.</p></section>
+{_launch(snapshot.get("launch"))}{_preservation(sources)}{_reliability_panel(sources)}{_recovery_panel(sources)}{_manpc_panel(sources, snapshot.get("generated_at"))}<section class="history"><h2>Historical comparisons</h2><p>Other 24-hour, 7-day and 30-day trends require comparable historical buckets and source coverage. Missing samples are never zero.</p></section>
 {sections}<footer>Private aggregate dashboard · All timestamps in Caracas (UTC−04:00). Source checks do not prove an operational outcome. This view is read-only; it does not submit archive jobs, restart services or run AI.</footer></main></body></html>'''
 
 
