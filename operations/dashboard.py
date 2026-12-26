@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from .compare import NEEDED, PERIODS, ROWS as COMPARISON_ROWS
 from .launch import COLUMNS as LAUNCH_COLUMNS
 
 
@@ -23,6 +24,7 @@ CARACAS = timezone(timedelta(hours=-4))
 SOURCES = {
     "archive": ("Archive.org preservation", "Verified captures, provider state and queue progress"),
     "host": ("Infrastructure capacity", "Host memory, swap, disk and CPU capacity"),
+    "response": ("Response time", "How long the main site, wiki, Play and forum take to answer"),
     "service": ("Service and scheduler health", "Latest scheduled runs and service states"),
     "backup": ("Backups and recovery", "Verified receipts and incomplete backup work"),
     "audience": ("Audience", "Page activity and privacy-reviewed visitor estimates"),
@@ -68,6 +70,8 @@ METRIC_LABELS = {
     "host.disk_available": "Available storage",
     "host.disk_total": "Total storage",
     "host.cpu_cores": "CPU capacity",
+    "response.time": "Time to answer",
+    "response.answered": "Latest check answered",
     "service.active": "Service active",
     "service.timer_active": "Timer active",
     "service.run_success": "Latest run succeeded",
@@ -237,6 +241,7 @@ def _valid_dimension(source_id: str, dimension: Any) -> str | None:
     if source_id == "service":
         return SERVICE_DIMENSIONS.get(dimension)
     if source_id == "player":return {"rolling_1d":"24 hours","rolling_7d":"7 days","rolling_30d":"30 days"}.get(dimension)
+    if source_id=='response':return {'site':'Main site','wiki':'Wiki','play':'Play','forum':'Forum'}.get(dimension)
     if source_id=='audience':return {'production':'Combined measured production','site':'Main site','wiki':'Wiki','play':'Play','forum':'Forum'}.get(dimension)
     return None
 
@@ -299,6 +304,41 @@ def _launch(rows: Any) -> str:
                 '<tr><th scope="row">Last 7 full days</th>' + "".join(totals) + '</tr>' + "".join(lines) + '</tbody></table></div>')
     return f'''<section id="launch" class="panel"><header><div><h2>Launch: day by day</h2><p>Visitors, sign-ups and games on Play</p></div></header>
       <p class="service-note">— means not counted, not zero. Visitors are estimated from different addresses with a normal browser; on the wiki, robots that pretend to be browsers are a large part of them. One account serves all of swccg.com; "First time on the wiki" is when an account was first used there. Games are those with at least one person; a game called off does not count as finished.</p>{body}</section>'''
+
+
+def _comparison(rows: Any) -> str:
+    """The last full day, 7 and 30 days next to the time before (compare.py). Only its fixed rows and plain numbers."""
+    given = {row["key"]: row["periods"] for row in rows if isinstance(row, Mapping) and isinstance(row.get("key"), str)
+             and isinstance(row.get("periods"), list)} if isinstance(rows, list) else {}
+    lines = []
+    for key, heading, unit, *_ in COMPARISON_ROWS:
+        periods = {p["days"]: p for p in given.get(key, []) if isinstance(p, Mapping) and type(p.get("days")) is int}
+        cells, any_known = [], False
+        for length in PERIODS:
+            period = periods.get(length, {})
+            value, before, known = (_number(period.get(name)) for name in ("value", "before", "known"))
+            if value is None or not known:
+                cells.append('<td class="metric-value">—</td><td>—</td>')
+                continue
+            any_known = True
+
+            def show(number):
+                if unit == "count" and number < 10 and number != int(number):
+                    return f"{number:.1f}"
+                return _value(round(number) if unit in ("count", "milliseconds") else number, unit).replace(".0 ms", " ms")
+            partial = f"<small>{int(known)} of {length} days</small>" if known < length else ""
+            change = period.get("change")
+            known_change = isinstance(change, (int, float)) and not isinstance(change, bool) and math.isfinite(change)
+            text = "—" if before is None else show(before) + (f" ({change:+,.0f}%)" if known_change else "")
+            cells.append(f'<td class="metric-value">{_e(show(value))}{partial}</td><td>{_e(text)}</td>')
+        if any_known:
+            lines.append(f'<tr><th scope="row">{_e(heading)}</th>{"".join(cells)}</tr>')
+    names = {1: ("Last full day", "Day before"), 7: ("7 days", "7 days before"), 30: ("30 days", "30 days before")}
+    header = "".join(f'<th scope="col">{_e(name)}</th>' for length in PERIODS for name in names[length])
+    body = ('<div class="table-scroll"><table><thead><tr><th scope="col">Average</th>' + header + '</tr></thead><tbody>' + "".join(lines)
+            + '</tbody></table></div>') if lines else '<p class="empty">No full day has been measured yet. Missing data is not zero.</p>'
+    return f'''<section id="comparison" class="panel"><header><div><h2>Historical comparisons</h2><p>The last full day, 7 days and 30 days, each next to the same length of time before</p></div></header>
+      <p class="service-note">Averages of whole days (UTC); today is not in them. The percentage is the change since the time before. — means not known, never zero. A period without all its days says how many it has, and it is compared only when at least {NEEDED:.0%} of the days are known on both sides. Response times are kept for 30 days, so they have no earlier 30 days.</p>{body}</section>'''
 
 
 def _preservation(sources):
@@ -415,7 +455,7 @@ def _source_section(source_id: str, source: Mapping[str, Any] | None) -> str:
     data = _service_table(rows) if source_id == "service" else ''
     if not data:
         data = ('<div class="table-scroll"><table><thead><tr><th scope="col">Metric</th><th scope="col">Scope</th><th scope="col">Value</th><th scope="col">Observed at</th></tr></thead><tbody>' + table + '</tbody></table></div>') if table else '<p class="empty">No supported aggregate values in this sample. Coverage is missing.</p>'
-    notes={"audience":"Production HTML navigation stream covers the measured main site, Wiki, Play and Forum routes only. Combined unique address-group estimates deduplicate across those routes for each UTC day, not across days. They are approximate address groups, not unique people, and uptime coverage does not prove complete delivery. Raw addresses enter only a local datagram and are discarded immediately; no new raw log, tracking cookie or fingerprint. Forum's separate log-based 24h figures are not added to the combined estimate.","player":"Play-only live hall/tables and published aggregate player/game counts are the existing game's own definitions. The separate recorded outcome counts and distinct IDs have incomplete participant-ID coverage. Sign-ups and games by day are in the table at the top.","security":"Source-owned latest bouncer interval and non-overlapping reported daily intervals. Packets, bytes and active decisions are distinct units, not unique attackers or HTTP requests. No enforcement settings changed."}
+    notes={"response":"Measured on the server itself every 2 minutes, by the same check that sends the outage alerts, so the visitor's own connection is not included. A check without a good answer has no time; it is never counted as 0.","audience":"Production HTML navigation stream covers the measured main site, Wiki, Play and Forum routes only. Combined unique address-group estimates deduplicate across those routes for each UTC day, not across days. They are approximate address groups, not unique people, and uptime coverage does not prove complete delivery. Raw addresses enter only a local datagram and are discarded immediately; no new raw log, tracking cookie or fingerprint. Forum's separate log-based 24h figures are not added to the combined estimate.","player":"Play-only live hall/tables and published aggregate player/game counts are the existing game's own definitions. The separate recorded outcome counts and distinct IDs have incomplete participant-ID coverage. Sign-ups and games by day are in the table at the top.","security":"Source-owned latest bouncer interval and non-overlapping reported daily intervals. Packets, bytes and active decisions are distinct units, not unique attackers or HTTP requests. No enforcement settings changed."}
     if source_id in notes:data=f'<p class="service-note">{_e(notes[source_id])}</p>'+audience_table+data
     return f'''<section id="{source_id}" class="panel"><header><div><h2>{_e(name)}</h2><p>{_e(description)}</p></div><span class="badge {style}">{_e(label)}</span></header>
       <dl class="freshness"><div><dt>Source observed</dt><dd>{_e(_time(source.get('observed_at')))}</dd></div><div><dt>Last successful source read</dt><dd>{_e(_time(source.get('last_success_at')))}</dd></div></dl>
@@ -465,7 +505,7 @@ def render_dashboard(snapshot: Mapping[str, Any], *, preview: bool = False) -> s
             style = "warn" if label.startswith("Stale") else "danger"
         return _card(title, rendered, f"{label} · {hint}", style)
     cards += [tile(archive, "archive", "Verified archive captures", "Ledger status; not a distinct-version count"), tile(run, "archive", "Archive latest run succeeded", "Separate from provider health and capture progress"), tile(provider, "archive", "Archive provider healthy", "Separate from worker exit status"), tile(backup, "backup", "Last verified backup", "Restoration evidence is separate")]
-    nav = '<a href="#launch">Launch</a>' + ''.join(f'<a href="#{source_id}">{_e(SOURCES[source_id][0])}</a>' for source_id in SOURCES)
+    nav = '<a href="#launch">Launch</a><a href="#comparison">Comparisons</a>' + ''.join(f'<a href="#{source_id}">{_e(SOURCES[source_id][0])}</a>' for source_id in SOURCES)
     # Item lists live only on the separate staff page; this overview stays aggregate-only (#1360).
     nav += '<a href="/admin/operations/archive-droid/">Archive Droid items \u2192</a>'
     sections = ''.join(_source_section(source_id, sources.get(source_id)) for source_id in SOURCES)
@@ -475,15 +515,14 @@ def render_dashboard(snapshot: Mapping[str, Any], *, preview: bool = False) -> s
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>SWCCG Operations</title><style>{CSS}</style></head>
 <body><main><div class="masthead"><div><p class="eyebrow">SWCCG.COM &nbsp; / &nbsp; PRIVATE OPERATIONS</p><h1>Operations overview</h1><p class="subtitle">One view of service checks, preservation progress, backups and launch measurement.</p></div><div class="stamp"><span>SNAPSHOT GENERATED</span><strong>{_e(sample)}</strong><small>Historical data shown as collected</small></div></div>{preview_badge}
 <nav aria-label="Dashboard sections">{nav}</nav><div class="tiles">{''.join(cards)}</div>
-{_launch(snapshot.get("launch"))}{_preservation(sources)}{_reliability_panel(sources)}{_recovery_panel(sources)}{_manpc_panel(sources, snapshot.get("generated_at"))}<section class="history"><h2>Historical comparisons</h2><p>Other 24-hour, 7-day and 30-day trends require comparable historical buckets and source coverage. Missing samples are never zero.</p></section>
-{sections}<footer>Private aggregate dashboard · All timestamps in Caracas (UTC−04:00). Source checks do not prove an operational outcome. This view is read-only; it does not submit archive jobs, restart services or run AI.</footer></main></body></html>'''
+{_launch(snapshot.get("launch"))}{_comparison(snapshot.get("comparison"))}{_preservation(sources)}{_reliability_panel(sources)}{_recovery_panel(sources)}{_manpc_panel(sources, snapshot.get("generated_at"))}{sections}<footer>Private aggregate dashboard · All timestamps in Caracas (UTC−04:00). Source checks do not prove an operational outcome. This view is read-only; it does not submit archive jobs, restart services or run AI.</footer></main></body></html>'''
 
 
 CSS = '''
 :root{color-scheme:dark;--bg:#0b1424;--panel:#121f32;--border:#283b52;--text:#eff4fa;--muted:#a7b8ce;--accent:#67d5d2;--good:#7ee0ae;--warn:#f5c979;--danger:#f9a0a0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(135deg,#101f35 0,#0b1424 550px);color:var(--text);font-size:15px;line-height:1.55}main{max-width:1380px;margin:auto;padding:48px 34px}.masthead{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:26px}.eyebrow{color:var(--accent);font-size:.77rem;letter-spacing:.12em;font-weight:700;margin:0}h1{font-size:clamp(2rem,4vw,3.1rem);line-height:1.12;letter-spacing:-.04em;margin:14px 0 10px}.subtitle,.panel header p,.history p{color:var(--muted);margin:0}.stamp{min-width:230px;border-left:2px solid var(--accent);padding-left:18px}.stamp span,.stamp small{display:block;color:var(--muted);font-size:.78rem}.stamp strong{display:block;margin:6px 0;font-size:1rem}.preview{padding:12px 15px;background:#382a0f;border:1px solid #846529;color:#ffe4b0;border-radius:8px;margin:0 0 19px}nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 22px}nav a{background:#172b41;color:#d8e9ff;border:1px solid #2c4560;padding:7px 12px;text-decoration:none;border-radius:7px;font-size:.83rem}nav a:focus,nav a:hover{border-color:var(--accent);color:var(--accent)}.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:13px;margin-bottom:20px}.tile{border:1px solid var(--border);background:var(--panel);padding:18px;border-radius:11px}.tile h2{font-size:.85rem;font-weight:600;color:var(--muted);margin:0 0 12px}.tile strong{display:block;font-size:1.55rem;line-height:1.25;overflow-wrap:anywhere}.tile p{font-size:.75rem;color:var(--muted);margin:10px 0 0}.tile.good strong{color:var(--good)}.tile.warn strong{color:var(--warn)}.tile.danger strong{color:var(--danger)}.history{padding:17px 20px;border:1px dashed var(--border);border-radius:10px;margin:0 0 22px}.history h2{font-size:1rem;margin:0 0 5px}.history p{font-size:.87rem}.panel{margin-bottom:18px;border:1px solid var(--border);background:var(--panel);border-radius:11px;overflow:hidden}.panel header{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:22px 22px 16px}.panel header h2{font-size:1.3rem;margin:0}.panel header p{font-size:.86rem}.badge{display:inline-block;font-size:.78rem;font-weight:700;border:1px solid var(--border);background:#182c43;padding:5px 10px;border-radius:999px;white-space:nowrap}.badge.good{color:var(--good)}.badge.warn{color:var(--warn)}.badge.danger{color:var(--danger)}.badge.neutral{color:var(--muted)}.freshness{margin:0;padding:0 22px 15px;display:flex;gap:27px;flex-wrap:wrap;font-size:.82rem}.freshness dt{color:var(--muted)}.freshness dd{margin:2px 0 0}.table-scroll{overflow-x:auto;border-top:1px solid var(--border)}table{width:100%;border-collapse:collapse;min-width:570px}th,td{padding:11px 18px;text-align:left;border-bottom:1px solid #223449}thead th{color:var(--muted);font-size:.76rem;text-transform:uppercase;letter-spacing:.04em;background:#142238}tbody th{font-weight:500;font-size:.88rem}tbody tr:last-child td,tbody tr:last-child th{border-bottom:0}tbody tr:nth-child(even){background:#142339}.metric-value{font-variant-numeric:tabular-nums;font-weight:650}.sample-time{font-size:.78rem;color:var(--muted);white-space:nowrap}.empty{color:var(--muted);margin:0;padding:6px 22px 22px}.panel:target{border-color:var(--accent)}footer{color:var(--muted);font-size:.79rem;padding-top:12px}.tile,.panel{box-shadow:0 5px 15px #0002}@media(max-width:650px){main{padding:25px 14px}.masthead{flex-direction:column;align-items:flex-start;gap:12px}.stamp{padding-left:12px}.panel header{flex-direction:column;align-items:flex-start;padding:17px}.freshness{padding:0 17px 15px;gap:14px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tile{padding:13px}.tile strong{font-size:1.32rem}.tile h2{margin-bottom:8px}.tile p{font-size:.72rem}.history{padding:14px}.empty{padding:0 17px 17px}}@media(max-width:330px){.tiles{grid-template-columns:1fr}}
 '''
-CSS += '.service-note{color:var(--muted);font-size:.8rem;padding:0 22px 10px;margin:0}.bad-value{color:var(--danger);font-weight:700}.panel#service table{min-width:1000px}'
+CSS += '.service-note{color:var(--muted);font-size:.8rem;padding:0 22px 10px;margin:0}.bad-value{color:var(--danger);font-weight:700}.panel#service table,.panel#comparison table{min-width:1000px}.metric-value small{display:block;color:var(--muted);font-weight:400}'
 
 
 def main() -> int:

@@ -62,3 +62,9 @@ Before rollout, measure CPU/RSS, DB size, lock wait and collector age on realist
 - Visitors: the existing `audience.*_browser_groups` counts, kept since 21 November 2026.
 - Sign-ups and games: `PlayAggregate.java` (Play's `player` and `metrics_event` tables) and `network_metrics.wiki_accounts` (the wiki's `user` table) count today and yesterday. Older days come from the store, so these columns begin with the day this was deployed.
 - "—" is not counted, never zero.
+
+## Response time and comparisons
+
+`deploy/swccg-surface-downcheck` is the outage check that runs on the server every 2 minutes (installed as `/usr/local/sbin/swccg-surface-downcheck`). It also writes how long each site took to `/var/lib/swccg-surface-downcheck/<name>.time`; `network_metrics.py` reads those files, so the page makes no requests of its own. The main site is timed there too, but sends no alert.
+
+`compare.py` puts the last full UTC day, 7 days and 30 days next to the same length of time before. Days without a value are left out and shown as missing, never as zero.

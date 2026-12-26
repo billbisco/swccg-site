@@ -30,11 +30,11 @@ from operations.health import (ARCHIVE_SPECS, BACKUP_SPECS, ArchiveHealthAdapter
                                SystemdHealthAdapter, UnitSpec, read_receipt)
 from operations.store import Store
 from operations.launch import snapshot as launch_snapshot
-from operations.live_metrics import SECURITY_SPECS,PLAYER_SPECS,AUDIENCE_SPECS,project_network,forum_projection,site_projection,security_projection
+from operations.live_metrics import SECURITY_SPECS,PLAYER_SPECS,AUDIENCE_SPECS,RESPONSE_SPECS,project_network,project_response,forum_projection,site_projection,security_projection
 
 EXPORT_SCHEMA = 1
 EXPORT_MAX_AGE = 180
-SPECS = {"archive": ARCHIVE_SPECS, "backup": BACKUP_SPECS,"security":SECURITY_SPECS,"player":PLAYER_SPECS,"audience":AUDIENCE_SPECS}
+SPECS = {"archive": ARCHIVE_SPECS, "backup": BACKUP_SPECS,"security":SECURITY_SPECS,"player":PLAYER_SPECS,"audience":AUDIENCE_SPECS,"response":RESPONSE_SPECS}
 REQUIRED_SOURCES={'archive','backup'}
 SAFE_DETAILS = frozenset({None, "missing_receipt", "invalid_receipt", "source_old",
                           "partial_receipt", "provider_backoff", "provider_blocked",
@@ -98,7 +98,7 @@ def export_receipts(archive: Path, backup: Path, target: Path, now: int, ledger:
     results = [_safe_collect(ArchiveHealthAdapter(archive, ledger=ledger, manpc=manpc), "archive", now),
                _safe_collect(BackupHealthAdapter(backup), "backup", now)]
     if network is not None:
-        results += [_validate_result(security_projection(project_network(network,'security',now),blocked,blocked_previous,now),now),_validate_result(project_network(network,'player',now),now)]
+        results += [_validate_result(security_projection(project_network(network,'security',now),blocked,blocked_previous,now),now),_validate_result(project_network(network,'player',now),now),_validate_result(project_response(network,now),now)]
     if forum is not None and forum_previous is not None:results.append(_validate_result(site_projection(forum_projection(forum,forum_previous,now),site_audience,now),now))
     payload = dict(schema_version=EXPORT_SCHEMA, exported_at=now,
                    results=[asdict(x) for x in results])

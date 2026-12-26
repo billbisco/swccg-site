@@ -307,6 +307,37 @@ class Store:
                         expected_points=expected, observed_points=len(points),
                         coverage_complete=len(points)==expected and all(p["coverage_complete"] for p in points))
 
+    def day_values(self, source, metric_id, dimension, start, end, *, mean=False):
+        """{UTC day: last known value of the day}, or the mean of its kept values; a day without a value is absent.
+
+        Reads one row a day (all of them only for a mean), so that a page can ask for two months of many series.
+        """
+        check_slug(source, "source")
+        check_metric_id(metric_id)
+        check_slug(dimension, "dimension")
+        check_epoch(start)
+        check_epoch(end)
+        if end <= start or start % DAY or end % DAY or end-start > DAY * DAILY_DAYS:
+            raise ValueError("invalid day range")
+        key = (source, metric_id, dimension)
+        where = "source=? AND metric_id=? AND dimension=?"
+        with self._connect(readonly=True) as db:
+            self._require_version(db)
+            db.execute("BEGIN")  # raw-to-daily retention is concurrent-safe
+            if mean:
+                return {r["day"]: r["value"] for r in db.execute(
+                    f"SELECT bucket/{DAY}*{DAY} AS day,AVG(value) AS value FROM samples WHERE {where} AND bucket>=? AND bucket<? GROUP BY day",
+                    key+(start,end)) if r["value"] is not None}
+            values = {r["day"]: r["value"] for r in db.execute(
+                f"SELECT day,value FROM daily WHERE {where} AND day>=? AND day<? AND value IS NOT NULL", key+(start,end))}
+            first = db.execute(f"SELECT MIN(bucket) FROM samples WHERE {where}", key).fetchone()[0]
+            for day in range(max(start, first // DAY * DAY), end, DAY) if first is not None else ():
+                row = db.execute(f"SELECT value FROM samples WHERE {where} AND bucket>=? AND bucket<? AND value IS NOT NULL ORDER BY bucket DESC LIMIT 1",
+                                 key+(day,day+DAY)).fetchone()
+                if row is not None:
+                    values[day] = row["value"]
+            return values
+
     @staticmethod
     def _rollups(db, key, start, end, kind):
         # Only full-day starts are included. Gauge/cumulative last observed;

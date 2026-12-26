@@ -99,11 +99,28 @@ def player_status():
     return {'observed_at':int(time.time()),'metrics':parse_play_status(r.stdout)}
 
 
+RESPONSE_DIR='/var/lib/swccg-surface-downcheck'
+RESPONSE_SITES=('site','wiki','play','forum')
+
+
+def response(folder,now):
+    """How long each site took to answer, as written by swccg-surface-downcheck every 2 minutes. No request is made here."""
+    result={}
+    for name in RESPONSE_SITES:
+        try:row=json.loads((Path(folder)/(name+'.time')).read_text(encoding='ascii')[:200])
+        except (OSError,ValueError):continue
+        if not isinstance(row,dict) or set(row)!={'at','ms','ok'} or any(type(v) is not int or v<0 for v in row.values()):continue
+        if row['ok']>1 or not 0<=now-row['at']<=600:continue
+        result[name]=row
+    if not result:raise ValueError('no recent response times')
+    return {'observed_at':max(r['at'] for r in result.values()),'sites':result}
+
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--java-source',type=Path,required=True);args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--java-source',type=Path,required=True);p.add_argument('--response-dir',type=Path,default=Path(RESPONSE_DIR));args=p.parse_args()
     try: old=json.loads(args.output.read_text(encoding='utf-8'))
     except (OSError,ValueError):old={}
-    now=int(time.time()); result={'schema':1,'security':None,'player':None,'player_status':None,'wiki':None}
+    now=int(time.time()); result={'schema':1,'security':None,'player':None,'player_status':None,'wiki':None,'response':None}
     try:result['security']=security()
     except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,subprocess.SubprocessError):pass
     oldplayer=old.get('player')
@@ -117,6 +134,8 @@ def main():
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
     try:result['player_status']=player_status()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
+    try:result['response']=response(args.response_dir,int(time.time()))
+    except (OSError,ValueError):pass
     with tempfile.NamedTemporaryFile(mode='w',dir=args.output.parent,delete=False,encoding='utf-8') as f:
         json.dump(result,f); f.flush(); os.fsync(f.fileno()); tmp=f.name
     os.chmod(tmp,0o600); os.replace(tmp,args.output)

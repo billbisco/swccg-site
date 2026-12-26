@@ -1,0 +1,120 @@
+#!/bin/sh
+# Play / wiki / forum service-down alert (#1264). Same path as the sign-in alert
+# (#522, swccg-login-downcheck): runs every 2 minutes from
+# swccg-surface-downcheck.timer; two failed checks in a row send one alert to
+# staff.alert_email (through the sign-in image's send-alert) and a phone push
+# (swccg-ntfy-send); a later success sends a "back up" note.
+# A check passes only on HTTP 200 whose body contains the surface's marker text,
+# so an nginx error page or a database error page counts as down.
+# No personal data is sent: the alert names the surface, URL, HTTP code and time.
+# DNS: checks of swccg.com URLs are pinned to 127.0.0.1 (no resolver needed); a separate dns_check reports
+# "DNS resolution failing" as its own alert (after 2 in a row) and a "DNS back up" note.
+# Test hook: SWCCG_DOWNCHECK_DRYRUN=1 (print alerts, send nothing), SWCCG_DNS_CHECK_NAME, SWCCG_DOWNCHECK_STATE_DIR, SWCCG_DOWNCHECK_SUBJECT_PREFIX and
+# SWCCG_DOWNCHECK_<SURFACE>_URL (PLAY, WIKI, FORUM) override the defaults.
+set -u
+CONF_DIR="${SWCCG_LOGIN_CONF_DIR:-/mnt/HC_Volume_107153504/swccg-login/prod/config}"
+ENV_FILE="${SWCCG_LOGIN_ENV_FILE:-/root/secrets/ses-smtp.env}"
+STATE_DIR="${SWCCG_DOWNCHECK_STATE_DIR:-/var/lib/swccg-surface-downcheck}"
+PREFIX="${SWCCG_DOWNCHECK_SUBJECT_PREFIX:-}"
+mkdir -p "$STATE_DIR"
+
+# --- DNS decoupling (Dec 11 outage follow-up, same idea as flood-alert's probe_resolve) ---
+# The checks for https://swccg.com/... are pinned to this machine (curl --resolve swccg.com:443:127.0.0.1),
+# so a resolver outage cannot turn a healthy site into a 10 s "service down" alert. DNS health is checked
+# separately (dns_ok / dns_check) and reported as its own condition. SWCCG_DOWNCHECK_NO_PIN=1 turns the pin off.
+# Test hooks: SWCCG_DOWNCHECK_DRYRUN=1 prints alerts instead of sending them; SWCCG_DNS_CHECK_NAME overrides the name.
+pin_for() { # $1 url -> curl args that pin the public name to loopback
+	[ -n "${SWCCG_DOWNCHECK_NO_PIN:-}" ] && return 0
+	case "$1" in https://swccg.com/*) echo "--resolve swccg.com:443:127.0.0.1" ;; esac
+}
+DNS_NAME="${SWCCG_DNS_CHECK_NAME:-swccg.com}"
+dns_ok() { timeout 5 getent hosts "$DNS_NAME" >/dev/null 2>&1; }
+
+notify() { # $1 subject, stdin body
+	body=$(cat)
+	if [ -n "${SWCCG_DOWNCHECK_DRYRUN:-}" ]; then
+		printf 'DRYRUN ALERT [%s]: %s\n' "$PREFIX$1" "$body"
+		return 0
+	fi
+	img=$(docker inspect -f '{{.Config.Image}}' swccg_login 2>/dev/null ||
+		docker images swccg-login --format '{{.Repository}}:{{.Tag}}' | head -n1)
+	if [ -n "$img" ]; then
+		printf '%s\n' "$body" | docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+			--network host --env-file "$ENV_FILE" -v "$CONF_DIR:/config:ro" "$img" \
+			send-alert -config /config/config.json -subject "$PREFIX$1" >/dev/null 2>&1 ||
+			logger -t swccg-surface-downcheck "alert email failed ($1)"
+	fi
+	if [ -x /usr/local/sbin/swccg-ntfy-send ]; then
+		printf '%s\n' "$body" | /usr/local/sbin/swccg-ntfy-send "$PREFIX$1" >/dev/null 2>&1 ||
+			logger -t swccg-surface-downcheck "phone push failed ($1)"
+	fi
+}
+
+# How long the check took, for the staff page (operations/deploy/network_metrics.py reads it). No request of its own.
+keep_time() { # $1 key, $2 seconds, $3 1 = good answer, 0 = not
+	ms=$(printf '%s\n' "$2" | awk '{printf "%d", $1 * 1000 + 0.5}')
+	printf '{"at":%s,"ms":%s,"ok":%s}\n' "$(date +%s)" "$ms" "$3" >"$STATE_DIR/$1.time.new" && mv "$STATE_DIR/$1.time.new" "$STATE_DIR/$1.time"
+}
+
+get() { # $1 key, $2 url, $3 marker -> sets code and ok
+	tmp=$(mktemp)
+	# shellcheck disable=SC2046  # pin_for output is intentionally word-split into curl arguments
+	answer=$(curl -s -o "$tmp" -m 10 $(pin_for "$2") -w '%{http_code} %{time_total}' "$2") || answer="000 0"
+	code=${answer%% *}
+	ok=0
+	[ "$code" = 200 ] && grep -qF "$3" "$tmp" && ok=1
+	rm -f "$tmp"
+	keep_time "$1" "${answer#* }" "$ok"
+}
+
+check() { # $1 key, $2 label, $3 url, $4 marker, $5 hint
+	f="$STATE_DIR/$1.fails"
+	fails=$(cat "$f" 2>/dev/null || echo 0)
+	get "$1" "$3" "$4"
+	now=$(TZ=America/Caracas date '+%Y-%m-%d %H:%M %Z')
+	if [ "$ok" = 1 ]; then
+		if [ "$fails" -ge 2 ]; then
+			echo "$2 is answering again ($3, HTTP 200) at $now." | notify "$2 back up"
+		fi
+		echo 0 >"$f"
+		return
+	fi
+	[ "$code" = 200 ] && code="200 without the expected page text"
+	fails=$((fails + 1))
+	echo "$fails" >"$f"
+	logger -t swccg-surface-downcheck "$1 check failed: HTTP $code ($fails in a row)"
+	if [ "$fails" -eq 2 ]; then
+		printf '%s is not answering: %s gave HTTP %s twice in a row (%s).\nCheck: %s\n' \
+			"$2" "$3" "$code" "$now" "$5" | notify "$2 alert: service down"
+	fi
+}
+
+dns_check() {
+	f="$STATE_DIR/dns.fails"
+	fails=$(cat "$f" 2>/dev/null || echo 0)
+	now=$(TZ=America/Caracas date '+%Y-%m-%d %H:%M %Z')
+	if dns_ok; then
+		if [ "$fails" -ge 2 ]; then
+			echo "DNS resolution is working again ($DNS_NAME resolves) at $now." | notify "DNS back up"
+		fi
+		echo 0 >"$f"
+		return
+	fi
+	fails=$((fails + 1))
+	echo "$fails" >"$f"
+	logger -t swccg-surface-downcheck "dns_fail: system resolver cannot resolve $DNS_NAME ($fails in a row)"
+	if [ "$fails" -eq 2 ]; then
+		printf 'DNS resolution is failing: this server cannot resolve %s twice in a row (%s).\nThe service checks are pinned to 127.0.0.1, so they still report the sites themselves; this alert is only about name resolution (email/push delivery may also be affected).\nCheck: resolvectl status; cat /etc/resolv.conf; getent hosts %s\n' \
+			"$DNS_NAME" "$now" "$DNS_NAME" | notify "DNS alert: name resolution failing"
+	fi
+}
+
+dns_check
+check play Play "${SWCCG_DOWNCHECK_PLAY_URL:-https://swccg.com/gemp-swccg-server/}" "Active players" \
+	"docker ps --filter name=gemp_swccg_app_1; docker logs --tail 50 gemp_swccg_app_1"
+check wiki Wiki "${SWCCG_DOWNCHECK_WIKI_URL:-https://swccg.com/wiki/api.php?action=query&meta=siteinfo&format=json}" '"generator"' \
+	"docker ps --filter name=swccg_wiki; docker logs --tail 50 swccg_wiki"
+check forum Forum "${SWCCG_DOWNCHECK_FORUM_URL:-https://swccg.com/forum/}" "viewforum.php" \
+	"docker ps --filter name=swccg_forum; docker logs --tail 50 swccg_forum_php"
+get site "${SWCCG_DOWNCHECK_SITE_URL:-https://swccg.com/}" "SWCCG" # timed only, no alert
+exit 0

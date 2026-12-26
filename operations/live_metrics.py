@@ -21,6 +21,8 @@ PLAYER_SPECS=tuple((f'player.{k}','count',f'rolling_{d}d') for d in (1,7,30) for
 FORUM_SPECS=tuple((f'audience.forum_{k}','seconds' if k=='coverage_seconds' else 'count','all') for k in AUDIENCE_KEYS)
 SITE_SPECS=tuple((f'audience.{d}_{k}','count',scope) for d in ('today','yesterday') for scope in SITE_SCOPES for k in SITE_FIELDS)+tuple((f'audience.{d}_coverage','seconds','all') for d in ('today','yesterday'))+(('audience.site_checked_at','epoch_seconds','all'),)
 AUDIENCE_SPECS=FORUM_SPECS+SITE_SPECS
+RESPONSE_SITES=('site','wiki','play','forum')
+RESPONSE_SPECS=tuple((f'response.{k}',unit,scope) for scope in RESPONSE_SITES for k,unit in (('time','milliseconds'),('answered','boolean')))
 
 
 def unavailable(source,now,detail='missing_receipt'):
@@ -68,6 +70,23 @@ def project_network(path,source,now):
         partial=any(x.value is None for x in result if x.metric_id not in daily and not (source=='security' and x.metric_id.removeprefix('security.') in BLOCK_KEYS)) or (source=='security' and row['metrics'].get('daily_coverage_seconds',0)<86400); old=observed is not None and now-observed>(1800 if source=='security' else 3600)
         return AdapterResult(source,now,tuple(result),status='degraded' if partial or old else 'ok',detail='source_old' if old else 'partial_receipt' if partial else None)
     except (OSError,ValueError,TypeError,KeyError):return unavailable(source,now,'invalid_receipt')
+
+
+def project_response(path,now):
+    """Response time of each site. A check that got no good answer has no time, never 0."""
+    try:
+        d=read_receipt(path);row=d['response']
+        if d['schema']!=1 or not isinstance(row,dict):return unavailable('response',now)
+        observed=count(row.get('observed_at'));sites=row.get('sites')
+        if observed is None or not 0<=now-observed<=900 or not isinstance(sites,dict):return unavailable('response',now,'source_old')
+        samples=[]
+        for mid,unit,scope in RESPONSE_SPECS:
+            r=sites.get(scope);r=r if isinstance(r,dict) else {}
+            ok=count(r.get('ok'));ok=ok if ok in (0,1) else None
+            samples.append(Metric(mid,ok if mid=='response.answered' else count(r.get('ms')) if ok==1 else None,unit,scope))
+        partial=any(m.value is None for m in samples)
+        return AdapterResult('response',now,tuple(samples),status='degraded' if partial else 'ok',detail='partial_receipt' if partial else None)
+    except (OSError,ValueError,TypeError,KeyError):return unavailable('response',now,'invalid_receipt')
 
 
 LINE=re.compile(r'^([^ ]+) \S+ \S+ \[([^\]]+)\] "([A-Z]+) ([^ ]+) HTTP/[^" ]+" ([0-9]{3}) \S+ "(?:[^"\\]|\\.)*" "((?:[^"\\]|\\.)*)"')
