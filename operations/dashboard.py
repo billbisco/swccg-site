@@ -338,7 +338,7 @@ def _comparison(rows: Any) -> str:
     body = ('<div class="table-scroll"><table><thead><tr><th scope="col">Average</th>' + header + '</tr></thead><tbody>' + "".join(lines)
             + '</tbody></table></div>') if lines else '<p class="empty">No full day has been measured yet. Missing data is not zero.</p>'
     return f'''<section id="comparison" class="panel"><header><div><h2>Historical comparisons</h2><p>The last full day, 7 days and 30 days, each next to the same length of time before</p></div></header>
-      <p class="service-note">Averages of whole days (UTC); today is not in them. — means not known, never zero. A period without all its days says how many it has, and it is compared only when at least {NEEDED:.0%} of the days are known on both sides. Response times are kept for 30 days, so they have no earlier 30 days.</p>{body}</section>'''
+      <p class="service-note">Averages of whole days (UTC); today is not in them. The percentage is the change since the time before. — means not known, never zero. A period without all its days says how many it has, and it is compared only when at least {NEEDED:.0%} of the days are known on both sides. Response times are kept for 30 days, so they have no earlier 30 days.</p>{body}</section>'''
 
 
 def _preservation(sources):
