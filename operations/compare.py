@@ -10,9 +10,9 @@ PERIODS = (1, 7, 30)
 NEEDED = 0.8  # share of the days that must be known before two periods are compared
 # key, heading, unit, how a day's value is found, source, metric, dimension
 #   after: the "yesterday" count of the day after (complete), else the day's own last "today" count
-#   last:  the last value of the day
+#   last:  the last known value of the day
 #   grown: how much a running total grew during the day
-#   mean:  the mean of the day's 15-minute values (kept for 30 days, so there is no earlier 30-day period)
+#   mean:  the mean of the day's 15-minute values (kept for 30 days, so no earlier 30-day period is shown)
 ROWS = (
     ("visitors_wiki", "Visitors a day: wiki", "count", "after", "audience", "browser_groups", "wiki"),
     ("visitors_site", "Visitors a day: main site", "count", "after", "audience", "browser_groups", "site"),
@@ -36,23 +36,14 @@ ROWS = (
 def _days(store, how, source, metric, dimension, today, count):
     """{start of day: value} for the last full days; a day without a value is absent."""
     first = today - count * DAY
-
-    def daily(name, start, end):
-        points = store.history(source, f"{source}.{name}", dimension, start, end, resolution="daily")["points"]
-        return {p["start"]: p["value"] for p in points if p["value"] is not None}
     if how == "after":
-        same, after = daily("today_" + metric, first, today), daily("yesterday_" + metric, first + DAY, today + DAY)
+        same = store.day_values(source, f"{source}.today_{metric}", dimension, first, today)
+        after = store.day_values(source, f"{source}.yesterday_{metric}", dimension, first + DAY, today + DAY)
         return {**same, **{day - DAY: value for day, value in after.items()}}
-    if how == "last":
-        return daily(metric, first, today)
     if how == "grown":
-        ends = daily(metric, first - DAY, today)
+        ends = store.day_values(source, f"{source}.{metric}", dimension, first - DAY, today)
         return {day: ends[day] - ends[day - DAY] for day in ends if ends[day] >= ends.get(day - DAY, float("inf"))}
-    kept = {}
-    for point in store.history(source, f"{source}.{metric}", dimension, max(first, today - 29 * DAY), today)["points"]:
-        if point["value"] is not None:
-            kept.setdefault(point["start"] // DAY * DAY, []).append(point["value"])
-    return {day: sum(values) / len(values) for day, values in kept.items()}
+    return store.day_values(source, f"{source}.{metric}", dimension, first, today, mean=how == "mean")
 
 
 def _mean(days, today, newest, oldest):
