@@ -54,3 +54,11 @@ python -m unittest discover -s operations/tests -v
 Tests exercise no external service: fixture receipts and memory/disk data, mock systemd, unknown-vs-zero, source failure isolation, cursor rollback/retry, immutable definitions, stale/fresh distinction, bounded input, rotation checkpoint API, partial/full-day rollups, retention boundary and read-only snapshots, and safe HTML rendering. They do not establish production throughput, actual alert delivery, or dashboard authorization.
 
 Before rollout, measure CPU/RSS, DB size, lock wait and collector age on realistic source and cadence. Reuse existing timers/health and independent watchdog facilities where suitable. Keep the new collector non-overlapping; never change existing backup or preservation schedules to make dashboard collection succeed. The independent checker must detect stale or missing collector success even when the collector itself cannot send an alert. Whole-host loss requires a monitor outside that host; report unavailable coverage if none is approved. Prototype targets are ≤100 MiB collector RSS, bounded source time and low CPU; compare against actual peak-host operation before ratifying. No new permanent service, web route or alert destination is installed by this package.
+
+## Launch: day by day
+
+`launch.py` puts visitors, sign-ups and games of the last 14 UTC days in one table at the top of the private page (swccg-guild/work#108). It reads whole-day counts from the store and shows nothing about a single player.
+
+- Visitors: the existing `audience.*_browser_groups` counts, kept since 21 November 2026.
+- Sign-ups and games: `PlayAggregate.java` (Play's `player` and `metrics_event` tables) and `network_metrics.wiki_accounts` (the wiki's `user` table) count today and yesterday. Older days come from the store, so these columns begin with the day this was deployed.
+- "—" is not counted, never zero.

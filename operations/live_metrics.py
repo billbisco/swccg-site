@@ -14,7 +14,10 @@ AUDIENCE_KEYS=('page_requests','likely_browser_requests','known_automation_reque
 SITE_SCOPES=('production','site','wiki','play','forum')
 SITE_FIELDS=('browser','automation','unknown','browser_groups')
 SECURITY_SPECS=tuple((f'security.{k}','bytes' if k.endswith('_bytes') else 'seconds' if k.endswith('_seconds') else 'count','all') for k in SECURITY_KEYS+BLOCK_KEYS)+(('security.source_checked_at','epoch_seconds','all'),)
-PLAYER_SPECS=tuple((f'player.{k}','count',f'rolling_{d}d') for d in (1,7,30) for k in PLAYER_KEYS)+(('player.source_checked_at','epoch_seconds','all'),)+tuple((f'player.reported_{k}','count','all') for k in PLAY_STATUS_KEYS)+(('player.status_checked_at','epoch_seconds','all'),)
+# Sign-ups and games of the current and the previous UTC day (launch.py makes the table of days from them)
+DAILY_KEYS=('accounts','wiki_accounts','games_started','games_finished')
+DAILY_SPECS=tuple((f'player.{p}_{k}','count','all') for p in ('today','yesterday') for k in DAILY_KEYS)
+PLAYER_SPECS=tuple((f'player.{k}','count',f'rolling_{d}d') for d in (1,7,30) for k in PLAYER_KEYS)+(('player.source_checked_at','epoch_seconds','all'),)+tuple((f'player.reported_{k}','count','all') for k in PLAY_STATUS_KEYS)+(('player.status_checked_at','epoch_seconds','all'),)+DAILY_SPECS
 FORUM_SPECS=tuple((f'audience.forum_{k}','seconds' if k=='coverage_seconds' else 'count','all') for k in AUDIENCE_KEYS)
 SITE_SPECS=tuple((f'audience.{d}_{k}','count',scope) for d in ('today','yesterday') for scope in SITE_SCOPES for k in SITE_FIELDS)+tuple((f'audience.{d}_coverage','seconds','all') for d in ('today','yesterday'))+(('audience.site_checked_at','epoch_seconds','all'),)
 AUDIENCE_SPECS=FORUM_SPECS+SITE_SPECS
@@ -25,6 +28,18 @@ def unavailable(source,now,detail='missing_receipt'):
 
 
 def count(v):return v if type(v) is int and 0<=v<=2**53-1 else None
+
+
+def daily_counts(receipt,now):
+    """{metric_id: count or None}; a receipt of another UTC day says nothing about today."""
+    result=dict.fromkeys((mid for mid,_,_ in DAILY_SPECS));day=now//86400*86400
+    player=receipt.get('player');player=player.get('daily') if isinstance(player,dict) else None
+    wiki=receipt.get('wiki')
+    for period in ('today','yesterday'):
+        if isinstance(player,dict) and player.get('day')==day and isinstance(player.get(period),dict):
+            for key in ('accounts','games_started','games_finished'):result[f'player.{period}_{key}']=count(player[period].get(key))
+        if isinstance(wiki,dict) and wiki.get('day')==day:result[f'player.{period}_wiki_accounts']=count(wiki.get(period))
+    return result
 
 
 def project_network(path,source,now):
@@ -40,16 +55,17 @@ def project_network(path,source,now):
             for window in row['windows'].values():
                 if any(count(window.get(k)) is None for k in PLAYER_KEYS) or window['partial_ids']>window['games'] or window['participants']>2*window['games']:row={};observed=None;break
         if not row and (source!='player' or not status):return unavailable(source,now,'invalid_receipt')
-        result=[]
+        result=[];daily=daily_counts(d,now)
         for mid,unit,dim in specs:
             key=mid.split('.',1)[1]
-            if key=='source_checked_at':val=observed
+            if mid in daily:val=daily[mid]
+            elif key=='source_checked_at':val=observed
             elif source=='security':val=count(row['metrics'].get(key))
             elif key=='status_checked_at':val=status.get('observed_at')
             elif key.startswith('reported_'):val=count(status.get('metrics',{}).get(key.removeprefix('reported_')))
             else:val=count(row.get('windows',{}).get(dim.removeprefix('rolling_').removesuffix('d'),{}).get(key))
             result.append(Metric(mid,val,unit,dim))
-        partial=any(x.value is None for x in result if not (source=='security' and x.metric_id.removeprefix('security.') in BLOCK_KEYS)) or (source=='security' and row['metrics'].get('daily_coverage_seconds',0)<86400); old=observed is not None and now-observed>(1800 if source=='security' else 3600)
+        partial=any(x.value is None for x in result if x.metric_id not in daily and not (source=='security' and x.metric_id.removeprefix('security.') in BLOCK_KEYS)) or (source=='security' and row['metrics'].get('daily_coverage_seconds',0)<86400); old=observed is not None and now-observed>(1800 if source=='security' else 3600)
         return AdapterResult(source,now,tuple(result),status='degraded' if partial or old else 'ok',detail='source_old' if old else 'partial_receipt' if partial else None)
     except (OSError,ValueError,TypeError,KeyError):return unavailable(source,now,'invalid_receipt')
 

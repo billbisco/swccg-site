@@ -26,6 +26,7 @@ import time
 from typing import Callable
 
 from .dashboard import render_dashboard
+from .launch import snapshot as launch_snapshot
 from .store import Store
 
 
@@ -224,7 +225,7 @@ def main(argv=None) -> int:
     try:
         store = Store(args.db)
         if args.gateway_peer_uid is not None and args.gateway_peer_uid<=0:raise ValueError('invalid gateway peer')
-        with PrivateSocketServer(args.socket, DashboardApplication(store.snapshot,require_gateway_decision=args.gateway_peer_uid is not None),args.gateway_peer_uid) as server:
+        with PrivateSocketServer(args.socket, DashboardApplication(lambda now: launch_snapshot(store, now),require_gateway_decision=args.gateway_peer_uid is not None),args.gateway_peer_uid) as server:
             # Graceful systemd/SSH stop releases only our exact socket. For an
             # abrupt crash, let the operator or approved RuntimeDirectory
             # lifecycle reconcile its dedicated directory; never auto-unlink.

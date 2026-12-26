@@ -9,6 +9,8 @@ import tempfile
 import sqlite3
 import re
 
+DAY=86400
+
 
 def command(args, timeout, stdin=None):
     r=subprocess.run(args,input=stdin,text=True,capture_output=True,timeout=timeout,check=True)
@@ -62,6 +64,27 @@ def player(source):
     return command(['docker','exec','-i','gemp_swccg_app_1','sh','-c',shell],30,source.read_text(encoding='utf-8'))
 
 
+def parse_wiki_accounts(rows,day):
+    """Counts of accounts per UTC day; names never leave the wiki's own query."""
+    counts={}
+    for row in rows:
+        if set(row)!={'d','n'} or not re.fullmatch(r'\d{8}',row['d']) or not re.fullmatch(r'\d{1,9}',str(row['n'])):raise ValueError('unknown wiki count')
+        counts[row['d']]=int(row['n'])
+    name=lambda t:time.strftime('%Y%m%d',time.gmtime(t))
+    return {'day':day,'today':counts.get(name(day),0),'yesterday':counts.get(name(day-DAY),0)}
+
+
+def wiki_accounts(now):
+    day=now//DAY*DAY
+    query="SELECT LEFT(user_registration,8) AS d, COUNT(*) AS n FROM user WHERE user_registration>='%s' GROUP BY d;"%time.strftime('%Y%m%d000000',time.gmtime(day-DAY))
+    return parse_wiki_accounts(command(['docker','exec','-i','-u','www-data','swccg_wiki','php','maintenance/run.php','sql','--json'],20,query),day)
+
+
+def usable(old,now):
+    """A result is kept for half an hour, but never into the next UTC day, or its day would be mixed up."""
+    return isinstance(old,dict) and type(old.get('observed_at')) is int and 0<=now-old['observed_at']<1800 and old['observed_at']//DAY==now//DAY
+
+
 def parse_play_status(text):
     if len(text)>8192:raise ValueError('status response budget')
     active=re.search(r'Active players:</b>&nbsp;&nbsp;(\d+) \(in last 24 hours\),&nbsp;&nbsp;(\d+) \(in last week\),&nbsp;&nbsp;(\d+) \(all time\)',text)
@@ -80,13 +103,17 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--java-source',type=Path,required=True);args=p.parse_args()
     try: old=json.loads(args.output.read_text(encoding='utf-8'))
     except (OSError,ValueError):old={}
-    now=int(time.time()); result={'schema':1,'security':None,'player':None,'player_status':None}
+    now=int(time.time()); result={'schema':1,'security':None,'player':None,'player_status':None,'wiki':None}
     try:result['security']=security()
     except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,subprocess.SubprocessError):pass
     oldplayer=old.get('player')
-    if isinstance(oldplayer,dict) and type(oldplayer.get('observed_at')) is int and 0<=now-oldplayer['observed_at']<1800:result['player']=oldplayer
+    if usable(oldplayer,now):result['player']=oldplayer
     else:
         try:result['player']=player(args.java_source)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
+    if usable(old.get('wiki'),now):result['wiki']=old['wiki']
+    else:
+        try:result['wiki']={'observed_at':now,**wiki_accounts(now)}
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
     try:result['player_status']=player_status()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
